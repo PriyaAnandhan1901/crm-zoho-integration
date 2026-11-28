@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const { syncDeal, db } = require('./sync');
 const { pd } = require('./pipedrive');
 const { runWithDeal } = require('./log');
-const { writeBack } = require('./reconcile');
+const { writeBack, reconcileDeal } = require('./reconcile');
 
 db.exec(`CREATE TABLE IF NOT EXISTS events (
   event_id TEXT PRIMARY KEY, deal_id TEXT NOT NULL, status TEXT NOT NULL,
@@ -79,7 +79,8 @@ async function processQueue() {
 const app = express();
 app.use(express.json());
 
-app.get('/', (req, res) => res.send('CRM-Zoho integration running. <a href="/log">Integration log</a>'));
+app.get('/', (req, res) => res.send(
+  'CRM-Zoho integration running. <a href="/deals">Deals</a> | <a href="/collections">Collections</a> | <a href="/log">Integration log</a>'));
 
 app.post('/webhooks/pipedrive', (req, res) => {
   const b = req.body || {};
@@ -123,7 +124,20 @@ app.get('/log', (req, res) => {
   <td>${esc(r.system)}</td><td>${esc(r.method)}</td><td>${esc(r.path)}</td><td>${r.status}</td><td>${r.ms}</td></tr>`).join('')}
   </table>`);
 });
+
 require('./pages')(app, db);
+
+// Catch anything a webhook missed (Req 8). Interval is configurable.
+async function reconcileAll() {
+  const ids = db.prepare('SELECT DISTINCT deal_id FROM sync_records').all().map((r) => r.deal_id);
+  for (const id of ids) {
+    try { await runWithDeal(id, () => reconcileDeal(id)); }
+    catch (e) { console.log('reconcile', id, 'FAILED:', e.message); }
+  }
+  console.log('reconcile pass done for', ids.length, 'deals');
+}
+setInterval(reconcileAll, (Number(process.env.RECONCILE_MINUTES) || 60) * 60000);
+
 const port = process.env.PORT || 3000;
 app.listen(port, () => {
   console.log('Listening on', port);

@@ -78,8 +78,12 @@ async function syncDeal(deal, milestonesReached = 1) {
 
   const split = splitMilestones(deal.netFils);
   const money = (fils) => fils / 100;
-  const today = new Date().toISOString().slice(0, 10);
-  const common = { customer_id: customerId, date: today, currency_id: currencyId, exchange_rate: EXCHANGE_RATE };
+  // deal.invoiceDate lets the seed script create back-dated (overdue) invoices
+  const today = deal.invoiceDate || new Date().toISOString().slice(0, 10);
+  const common = {
+    customer_id: customerId, date: today, currency_id: currencyId,
+    exchange_rate: EXCHANGE_RATE,
+  };
 
   // 2. sales order (total contract). VAT is included in the rate because
   // a Zoho India org does not allow a custom VAT tax rate on transactions.
@@ -108,7 +112,7 @@ async function syncDeal(deal, milestonesReached = 1) {
       listPath: '/invoices', listKey: 'invoices', idKey: 'invoice_id', ref,
       create: async () => {
         const inv = await zoho('POST', '/invoices', { body: {
-          ...common, reference_number: ref,
+          ...common, due_date: today, reference_number: ref,
           notes: 'Milestone ' + (i + 1) + ' of 3 against sales order ' + soRef,
           line_items: [{
             item_id: itemId,
