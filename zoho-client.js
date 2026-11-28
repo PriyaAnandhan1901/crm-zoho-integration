@@ -1,4 +1,5 @@
 require('dotenv').config();
+const { logCall } = require('./log');
 
 const ACCOUNTS = process.env.ZOHO_ACCOUNTS_URL;
 const API = process.env.ZOHO_API_URL;
@@ -28,7 +29,6 @@ async function getAccessToken(force = false) {
   return token;
 }
 
-// method, path like '/contacts', optional query object and JSON body
 async function zoho(method, path, { query = {}, body } = {}) {
   const url = new URL(API + path);
   url.searchParams.set('organization_id', ORG);
@@ -37,6 +37,7 @@ async function zoho(method, path, { query = {}, body } = {}) {
   for (let attempt = 1; attempt <= 5; attempt++) {
     const t = await getAccessToken();
     callCount++;
+    const t0 = Date.now();
     let res;
     try {
       res = await fetch(url, {
@@ -48,22 +49,24 @@ async function zoho(method, path, { query = {}, body } = {}) {
         body: body ? JSON.stringify(body) : undefined,
       });
     } catch (e) {
-      await sleep(500 * 2 ** attempt); // network error: retry
+      logCall('zoho', method, path, 0, Date.now() - t0);
+      await sleep(500 * 2 ** attempt);
       continue;
     }
+    logCall('zoho', method, path, res.status, Date.now() - t0);
 
-    if (res.status === 401) { await getAccessToken(true); continue; } // token expired
-    if (res.status === 429) {                                          // rate limited
+    if (res.status === 401) { await getAccessToken(true); continue; }
+    if (res.status === 429) {
       const wait = Number(res.headers.get('retry-after')) * 1000 || 1000 * 2 ** attempt;
       await sleep(wait);
       continue;
     }
-    if (res.status >= 500) { await sleep(500 * 2 ** attempt); continue; } // temporary
+    if (res.status >= 500) { await sleep(500 * 2 ** attempt); continue; }
 
     const data = await res.json();
     if (!res.ok || (data.code && data.code !== 0)) {
       const err = new Error(data.message || 'Zoho error ' + res.status);
-      err.permanent = true; // 4xx validation errors: do not retry
+      err.permanent = true;
       err.zohoCode = data.code;
       throw err;
     }
