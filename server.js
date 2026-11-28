@@ -87,8 +87,16 @@ app.post('/webhooks/pipedrive', (req, res) => {
   const cur = b.current || b.data || {};
   const dealId = String(cur.id || (b.meta && (b.meta.entity_id || b.meta.id)) || '');
   if (!dealId) return res.status(200).json({ ignored: 'no deal id' });
-  const eventId = String((b.meta && b.meta.id) ||
-    crypto.createHash('sha256').update(JSON.stringify(b)).digest('hex'));
+
+  // In Pipedrive webhooks meta.id is the DEAL id, not an event id, so the event
+  // id combines object, id, action and timestamp. The same event delivered
+  // twice gets the same id (deduped); a different event on the same deal does not.
+  const m = b.meta || {};
+  const eventId = String(m.event_id || m.trace_id ||
+    (m.id != null
+      ? [m.object, m.id, m.action, m.timestamp_micro || m.timestamp || cur.update_time || ''].join(':')
+      : crypto.createHash('sha256').update(JSON.stringify(b)).digest('hex')));
+
   const r = db.prepare(`INSERT OR IGNORE INTO events
     (event_id, deal_id, status, payload, received_at) VALUES (?,?,?,?,?)`)
     .run(eventId, dealId, 'pending', JSON.stringify(b), new Date().toISOString());
